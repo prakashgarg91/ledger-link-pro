@@ -15,7 +15,7 @@ export const Route = createFileRoute("/")({
   ssr: false,
   beforeLoad: async () => {
     const { data } = await supabase.auth.getUser();
-    if (data.user) throw redirect({ to: "/_authenticated" as any });
+    if (data.user) throw redirect({ to: "/dashboard" });
   },
   component: Landing,
 });

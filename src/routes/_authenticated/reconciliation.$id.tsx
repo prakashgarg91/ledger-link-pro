@@ -57,7 +57,7 @@ function ReconPage() {
   const load = useCallback(async () => {
     const { data: r } = await supabase.from("reconciliations").select("*").eq("id", id).single();
     setRecon(r as Recon);
-    if (r?.config?.tolerances) setTolerances(r.config.tolerances);
+    if ((r as any)?.config?.tolerances) setTolerances((r as any).config.tolerances);
 
     const { data: ds } = await supabase.from("datasets").select("*").eq("reconciliation_id", id);
     const a = (ds ?? []).find((d) => d.side === "A") as Dataset | undefined;
@@ -93,7 +93,7 @@ function ReconPage() {
       // Insert rows in chunks
       const CHUNK = 500;
       for (let i = 0; i < parsed.rows.length; i += CHUNK) {
-        const chunk = parsed.rows.slice(i, i + CHUNK).map((data, k) => ({
+        const chunk: any[] = parsed.rows.slice(i, i + CHUNK).map((data, k) => ({
           dataset_id: ds.id, row_index: i + k, data,
         }));
         const { error: rerr } = await supabase.from("dataset_rows").insert(chunk);
@@ -163,7 +163,7 @@ function ReconPage() {
         await supabase.from("matches").insert(matchRows.slice(i, i + 500));
       }
       await supabase.from("reconciliations").update({
-        status: "review", summary: res.stats, config: { tolerances },
+        status: "review", summary: res.stats as any, config: { tolerances } as any,
       }).eq("id", id);
       toast.success("Reconciliation complete");
       setTab("results");

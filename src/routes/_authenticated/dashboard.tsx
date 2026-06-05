@@ -82,7 +82,7 @@ function Dashboard() {
         workspace_id: activeWs,
         client_id: reconClient === "none" ? null : reconClient,
         name: reconName.trim(),
-        profile: reconProfile as Recon["profile"],
+        profile: reconProfile as any,
         status: "draft",
       })
       .select().single();

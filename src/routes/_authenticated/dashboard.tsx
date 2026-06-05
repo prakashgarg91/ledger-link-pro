@@ -11,7 +11,7 @@ import { Plus, Users, FileSpreadsheet, ChevronRight, Building2 } from "lucide-re
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 
-export const Route = createFileRoute("/_authenticated/")({
+export const Route = createFileRoute("/_authenticated/dashboard")({
   component: Dashboard,
 });
 

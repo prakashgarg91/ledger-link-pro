@@ -216,7 +216,7 @@ function ReconPage() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="sm" asChild><Link to="/"><ArrowLeft className="h-4 w-4 mr-1" />Back</Link></Button>
+        <Button variant="ghost" size="sm" asChild><Link to="/dashboard"><ArrowLeft className="h-4 w-4 mr-1" />Back</Link></Button>
         <div className="flex-1">
           <h1 className="text-xl font-semibold">{recon.name}</h1>
           <p className="text-xs text-muted-foreground">{recon.profile} · {recon.status}</p>

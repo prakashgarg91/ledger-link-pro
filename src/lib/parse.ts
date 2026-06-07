@@ -168,35 +168,11 @@ async function parsePdf(file: File): Promise<ParsedSheet> {
     return row.map((s) => s.trim());
   });
 
-  // Find header row: the first row where most cells are non-numeric short labels
-  let headerIdx = 0;
-  for (let i = 0; i < Math.min(matrix.length, 20); i++) {
-    const r = matrix[i].filter(Boolean);
-    if (r.length < 2) continue;
-    const nonNum = r.filter((c) => !/^-?[\d,.\s₹()%-]+$/.test(c)).length;
-    if (nonNum / r.length >= 0.6 && r.length >= 2) { headerIdx = i; break; }
-  }
-  const rawHeader = matrix[headerIdx] ?? [];
-  const columns = rawHeader.map((h, i) => h || `col_${i + 1}`);
-  // Dedupe
-  const seen: Record<string, number> = {};
-  const dedupCols = columns.map((c) => {
-    const k = c || "col";
-    seen[k] = (seen[k] ?? 0) + 1;
-    return seen[k] === 1 ? k : `${k}_${seen[k]}`;
-  });
-
-  const rows: Record<string, unknown>[] = [];
-  for (let i = headerIdx + 1; i < matrix.length; i++) {
-    const r = matrix[i];
-    if (r.every((c) => !c)) continue;
-    const obj: Record<string, unknown> = {};
-    for (let c = 0; c < dedupCols.length; c++) obj[dedupCols[c]] = r[c] ?? "";
-    rows.push(obj);
-  }
+  // Reuse the same header-detection + noise-stripping logic
+  const { columns, rows } = matrixToTable(matrix);
 
   return {
-    columns: dedupCols,
+    columns,
     rows,
     sourceName: file.name,
     sourceType: "pdf",

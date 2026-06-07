@@ -39,6 +39,7 @@ interface PdfItem { str: string; x: number; y: number; w: number; page: number }
 
 async function parsePdf(file: File): Promise<ParsedSheet> {
   // Dynamic import so the heavy lib loads only when needed
+  // @ts-ignore - no types shipped for the .mjs build entry
   const pdfjs: any = await import("pdfjs-dist/build/pdf.mjs");
   // Use the bundled worker via a URL import
   const workerSrc = (await import("pdfjs-dist/build/pdf.worker.mjs?url")).default;

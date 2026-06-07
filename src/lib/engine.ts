@@ -3,8 +3,11 @@
 
 export type FieldRole =
   | "key"        // composite key piece (invoice no, GSTIN, ref no, UTR, cheque)
-  | "amount"    // monetary amount (signed or unsigned)
+  | "amount"    // signed monetary amount (positive = inflow on this side)
+  | "debit"     // ledger debit column (separate Dr column)
+  | "credit"    // ledger credit column (separate Cr column)
   | "tax"
+  | "tds"       // TDS amount (used for TDS reconciliation)
   | "date"
   | "party"     // counterparty / narration (fuzzy text)
   | "ignore";
@@ -161,13 +164,19 @@ export function similarity(a: string, b: string): number {
 export function normalizeRows(rows: RawRow[], side: SideConfig): NormalizedRow[] {
   const keyCols = side.columns.filter((c) => c.role === "key");
   const amountCols = side.columns.filter((c) => c.role === "amount");
-  const taxCols = side.columns.filter((c) => c.role === "tax");
+  const debitCols = side.columns.filter((c) => c.role === "debit");
+  const creditCols = side.columns.filter((c) => c.role === "credit");
+  const taxCols = side.columns.filter((c) => c.role === "tax" || c.role === "tds");
   const dateCol = side.columns.find((c) => c.role === "date");
   const partyCol = side.columns.find((c) => c.role === "party");
 
   return rows.map((r) => {
     const keyParts = keyCols.map((c) => fieldNorm(r.data[c.sourceColumn], c.dataType)).filter(Boolean);
-    let amount = amountCols.reduce((s, c) => s + normNumber(r.data[c.sourceColumn]), 0);
+    // Signed amount: explicit amount cols + (credit - debit). Lets Dr↔Cr opposite-sign match work.
+    const amtSum = amountCols.reduce((s, c) => s + normNumber(r.data[c.sourceColumn]), 0);
+    const drSum = debitCols.reduce((s, c) => s + normNumber(r.data[c.sourceColumn]), 0);
+    const crSum = creditCols.reduce((s, c) => s + normNumber(r.data[c.sourceColumn]), 0);
+    let amount = amtSum + crSum - drSum;
     if (side.signFlip) amount = -amount;
     const taxes = taxCols.reduce((s, c) => s + normNumber(r.data[c.sourceColumn]), 0);
     const date = dateCol ? normDate(r.data[dateCol.sourceColumn]) : null;
@@ -188,10 +197,21 @@ export function normalizeRows(rows: RawRow[], side: SideConfig): NormalizedRow[]
 
 // ---------- Match passes ----------
 
-function amountClose(a: number, b: number, t: Tolerances): boolean {
-  const diff = Math.abs(a - b);
+// Returns { ok, opposite } — opposite=true means amounts match in magnitude but opposite sign
+// (Dr↔Cr, DN↔CN, payment↔receipt across two ledgers).
+function amountMatch(a: number, b: number, t: Tolerances): { ok: boolean; opposite: boolean } {
+  const same = Math.abs(a - b);
+  const opp = Math.abs(a + b);
   const base = Math.max(Math.abs(a), Math.abs(b), 1);
-  return diff <= t.amountAbs || (diff / base) * 100 <= t.amountPct;
+  const okSame = same <= t.amountAbs || (same / base) * 100 <= t.amountPct;
+  const okOpp = opp <= t.amountAbs || (opp / base) * 100 <= t.amountPct;
+  if (okSame && same <= opp) return { ok: true, opposite: false };
+  if (okOpp) return { ok: true, opposite: true };
+  if (okSame) return { ok: true, opposite: false };
+  return { ok: false, opposite: false };
+}
+function amountClose(a: number, b: number, t: Tolerances): boolean {
+  return amountMatch(a, b, t).ok;
 }
 function dateClose(a: number | null, b: number | null, t: Tolerances): boolean {
   if (a == null || b == null) return true; // missing dates are not a blocker
@@ -265,54 +285,64 @@ export function runEngine(
     if (usedA.has(a.id) || !a.key) continue;
     const cands = indexBKey.get(a.key);
     if (!cands) continue;
-    const exact = cands.find((b) => !usedB.has(b.id) && Math.abs(a.amount - b.amount) < 0.01);
+    const exact = cands.find((b) => !usedB.has(b.id) && (Math.abs(a.amount - b.amount) < 0.01 || Math.abs(a.amount + b.amount) < 0.01));
     if (exact) {
+      const opp = Math.abs(a.amount + exact.amount) < Math.abs(a.amount - exact.amount);
       usedA.add(a.id); usedB.add(exact.id);
       matches.push({
-        status: "matched", confidence: 100, reason: "Exact key + amount",
+        status: "matched", confidence: 100,
+        reason: opp ? "Exact key + opposite-sign amount (Dr↔Cr / DN↔CN / payment↔receipt)" : "Exact key + amount",
         aIds: [a.id], bIds: [exact.id],
         diff: { amount: 0, days: a.date && exact.date ? Math.round((a.date - exact.date) / 86400000) : undefined },
       });
     }
   }
 
-  // P2: key match + amount within tolerance
+  // P2: key match + amount within tolerance (same or opposite sign)
   for (const a of A) {
     if (usedA.has(a.id) || !a.key) continue;
     const cands = (indexBKey.get(a.key) ?? []).filter((b) => !usedB.has(b.id));
-    const best = cands.find((b) => amountClose(a.amount, b.amount, cfg.tolerances));
+    let best: { b: NormalizedRow; opposite: boolean } | null = null;
+    for (const b of cands) {
+      const m = amountMatch(a.amount, b.amount, cfg.tolerances);
+      if (m.ok) { best = { b, opposite: m.opposite }; break; }
+    }
     if (best) {
-      usedA.add(a.id); usedB.add(best.id);
-      const days = a.date && best.date ? Math.round((a.date - best.date) / 86400000) : undefined;
+      usedA.add(a.id); usedB.add(best.b.id);
+      const days = a.date && best.b.date ? Math.round((a.date - best.b.date) / 86400000) : undefined;
+      const diffAmt = best.opposite ? a.amount + best.b.amount : a.amount - best.b.amount;
       matches.push({
-        status: "partial", confidence: 85, reason: "Key match, amount within tolerance",
-        aIds: [a.id], bIds: [best.id],
-        diff: { amount: Math.round((a.amount - best.amount) * 100) / 100, days },
+        status: "partial", confidence: 85,
+        reason: best.opposite ? "Key + opposite-sign amount within tolerance" : "Key match, amount within tolerance",
+        aIds: [a.id], bIds: [best.b.id],
+        diff: { amount: Math.round(diffAmt * 100) / 100, days },
       });
     }
   }
 
-  // P3: amount + date + fuzzy party
+  // P3: amount + date + fuzzy party (same or opposite sign)
   for (const a of A) {
     if (usedA.has(a.id)) continue;
-    let best: { b: NormalizedRow; sim: number } | null = null;
+    let best: { b: NormalizedRow; sim: number; opposite: boolean } | null = null;
     for (const b of B) {
       if (usedB.has(b.id)) continue;
-      if (!amountClose(a.amount, b.amount, cfg.tolerances)) continue;
+      const am = amountMatch(a.amount, b.amount, cfg.tolerances);
+      if (!am.ok) continue;
       if (!dateClose(a.date, b.date, cfg.tolerances)) continue;
       const sim = a.party && b.party ? similarity(a.party, b.party) : 0.5;
       if (sim < cfg.tolerances.partyFuzzyMin) continue;
-      if (!best || sim > best.sim) best = { b, sim };
+      if (!best || sim > best.sim) best = { b, sim, opposite: am.opposite };
     }
     if (best) {
       usedA.add(a.id); usedB.add(best.b.id);
       const days = a.date && best.b.date ? Math.round((a.date - best.b.date) / 86400000) : undefined;
       const status: MatchStatus = best.sim > 0.85 ? "partial" : "suggested";
+      const diffAmt = best.opposite ? a.amount + best.b.amount : a.amount - best.b.amount;
       matches.push({
         status, confidence: Math.round(60 + best.sim * 30),
-        reason: `Amount+date match, party similarity ${(best.sim * 100).toFixed(0)}%`,
+        reason: `${best.opposite ? "Opposite-sign amount" : "Amount"}+date match, party similarity ${(best.sim * 100).toFixed(0)}%`,
         aIds: [a.id], bIds: [best.b.id],
-        diff: { amount: Math.round((a.amount - best.b.amount) * 100) / 100, days, partySim: best.sim },
+        diff: { amount: Math.round(diffAmt * 100) / 100, days, partySim: best.sim },
       });
     }
   }
@@ -392,13 +422,25 @@ function pickSumCombo(rows: NormalizedRow[], n: number, target: number, t: Toler
 
 export function suggestRole(header: string): { role: FieldRole; dataType: FieldType } | null {
   const h = header.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!h) return null;
   if (/gstin/.test(h)) return { role: "key", dataType: "gstin" };
-  if (/^pan$|panno/.test(h)) return { role: "key", dataType: "pan" };
-  if (/(invoice|bill|voucher|doc|ref|chq|cheque|utr|trxn|txn).*(no|num|number|id)?/.test(h) || /^invno$|^billno$|^refno$|^utr$/.test(h))
+  if (/^pan$|panno|pannumber/.test(h)) return { role: "key", dataType: "pan" };
+  // Date first — "voucher date" should not be a key
+  if (/^date$|date$|dt$|dated|^period/.test(h)) return { role: "date", dataType: "date" };
+  // Explicit Dr / Cr columns
+  if (/^dr$|^debit$|debitamount|debitamt|withdrawal|paid|outflow|^dr_amt/.test(h)) return { role: "debit", dataType: "number" };
+  if (/^cr$|^credit$|creditamount|creditamt|deposit|received|inflow|^cr_amt/.test(h)) return { role: "credit", dataType: "number" };
+  // TDS / TCS
+  if (/^tds$|tdsamount|tdsamt|taxdeducted/.test(h)) return { role: "tds", dataType: "number" };
+  if (/^tcs$/.test(h)) return { role: "tds", dataType: "number" };
+  if (/(cgst|sgst|igst|utgst|^tax$|taxamount|gstamount)/.test(h)) return { role: "tax", dataType: "number" };
+  // Key-ish identifiers
+  if (/(invoice|bill|voucher|^doc|^ref|chq|cheque|^utr$|trxn|^txn|transaction).*(no|num|number|id)?/.test(h) || /^invno$|^billno$|^refno$|^utr$|^vchno$/.test(h))
     return { role: "key", dataType: "invoice" };
-  if (/(taxable|amount|amt|debit|credit|value|total|net)/.test(h) && !/tax/.test(h.replace("taxable",""))) return { role: "amount", dataType: "number" };
-  if (/(cgst|sgst|igst|tds|tcs|tax)/.test(h)) return { role: "tax", dataType: "number" };
-  if (/date|dt$|dated/.test(h)) return { role: "date", dataType: "date" };
-  if (/(party|vendor|customer|supplier|name|narration|particulars|description)/.test(h)) return { role: "party", dataType: "text" };
+  // Generic amount fallbacks
+  if (/(taxableamount|taxablevalue|invoicevalue|totalvalue|grandtotal|nettotal|netamount|^amount$|^amt$|^total$|^value$)/.test(h))
+    return { role: "amount", dataType: "number" };
+  if (/(party|vendor|customer|supplier|^name$|narration|particulars|description|details)/.test(h))
+    return { role: "party", dataType: "text" };
   return null;
 }

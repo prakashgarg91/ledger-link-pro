@@ -41,9 +41,12 @@ async function parsePdf(file: File): Promise<ParsedSheet> {
   // Dynamic import so the heavy lib loads only when needed
   // @ts-ignore - no types shipped for the .mjs build entry
   const pdfjs: any = await import("pdfjs-dist/build/pdf.mjs");
-  // Use the bundled worker via a URL import
-  const workerSrc = (await import("pdfjs-dist/build/pdf.worker.mjs?url")).default;
-  pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
+  // Use Vite's URL import pattern for the worker (statically analyzable, no extra round-trip)
+  const workerUrl = new URL(
+    "../../node_modules/pdfjs-dist/build/pdf.worker.min.mjs",
+    import.meta.url,
+  ).href;
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
   const buf = await file.arrayBuffer();
   const doc = await pdfjs.getDocument({ data: buf }).promise;

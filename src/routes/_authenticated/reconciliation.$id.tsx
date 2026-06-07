@@ -30,8 +30,11 @@ interface DBRow { id: string; row_index: number; data: Record<string, unknown> }
 
 const ROLES: { value: FieldRole; label: string }[] = [
   { value: "key", label: "Key (invoice/GSTIN/UTR…)" },
-  { value: "amount", label: "Amount" },
-  { value: "tax", label: "Tax" },
+  { value: "amount", label: "Amount (signed)" },
+  { value: "debit", label: "Debit (Dr)" },
+  { value: "credit", label: "Credit (Cr)" },
+  { value: "tax", label: "Tax (GST)" },
+  { value: "tds", label: "TDS / TCS" },
   { value: "date", label: "Date" },
   { value: "party", label: "Party / Narration" },
   { value: "ignore", label: "Ignore" },

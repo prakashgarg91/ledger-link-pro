@@ -285,54 +285,64 @@ export function runEngine(
     if (usedA.has(a.id) || !a.key) continue;
     const cands = indexBKey.get(a.key);
     if (!cands) continue;
-    const exact = cands.find((b) => !usedB.has(b.id) && Math.abs(a.amount - b.amount) < 0.01);
+    const exact = cands.find((b) => !usedB.has(b.id) && (Math.abs(a.amount - b.amount) < 0.01 || Math.abs(a.amount + b.amount) < 0.01));
     if (exact) {
+      const opp = Math.abs(a.amount + exact.amount) < Math.abs(a.amount - exact.amount);
       usedA.add(a.id); usedB.add(exact.id);
       matches.push({
-        status: "matched", confidence: 100, reason: "Exact key + amount",
+        status: "matched", confidence: 100,
+        reason: opp ? "Exact key + opposite-sign amount (Dr↔Cr / DN↔CN / payment↔receipt)" : "Exact key + amount",
         aIds: [a.id], bIds: [exact.id],
         diff: { amount: 0, days: a.date && exact.date ? Math.round((a.date - exact.date) / 86400000) : undefined },
       });
     }
   }
 
-  // P2: key match + amount within tolerance
+  // P2: key match + amount within tolerance (same or opposite sign)
   for (const a of A) {
     if (usedA.has(a.id) || !a.key) continue;
     const cands = (indexBKey.get(a.key) ?? []).filter((b) => !usedB.has(b.id));
-    const best = cands.find((b) => amountClose(a.amount, b.amount, cfg.tolerances));
+    let best: { b: NormalizedRow; opposite: boolean } | null = null;
+    for (const b of cands) {
+      const m = amountMatch(a.amount, b.amount, cfg.tolerances);
+      if (m.ok) { best = { b, opposite: m.opposite }; break; }
+    }
     if (best) {
-      usedA.add(a.id); usedB.add(best.id);
-      const days = a.date && best.date ? Math.round((a.date - best.date) / 86400000) : undefined;
+      usedA.add(a.id); usedB.add(best.b.id);
+      const days = a.date && best.b.date ? Math.round((a.date - best.b.date) / 86400000) : undefined;
+      const diffAmt = best.opposite ? a.amount + best.b.amount : a.amount - best.b.amount;
       matches.push({
-        status: "partial", confidence: 85, reason: "Key match, amount within tolerance",
-        aIds: [a.id], bIds: [best.id],
-        diff: { amount: Math.round((a.amount - best.amount) * 100) / 100, days },
+        status: "partial", confidence: 85,
+        reason: best.opposite ? "Key + opposite-sign amount within tolerance" : "Key match, amount within tolerance",
+        aIds: [a.id], bIds: [best.b.id],
+        diff: { amount: Math.round(diffAmt * 100) / 100, days },
       });
     }
   }
 
-  // P3: amount + date + fuzzy party
+  // P3: amount + date + fuzzy party (same or opposite sign)
   for (const a of A) {
     if (usedA.has(a.id)) continue;
-    let best: { b: NormalizedRow; sim: number } | null = null;
+    let best: { b: NormalizedRow; sim: number; opposite: boolean } | null = null;
     for (const b of B) {
       if (usedB.has(b.id)) continue;
-      if (!amountClose(a.amount, b.amount, cfg.tolerances)) continue;
+      const am = amountMatch(a.amount, b.amount, cfg.tolerances);
+      if (!am.ok) continue;
       if (!dateClose(a.date, b.date, cfg.tolerances)) continue;
       const sim = a.party && b.party ? similarity(a.party, b.party) : 0.5;
       if (sim < cfg.tolerances.partyFuzzyMin) continue;
-      if (!best || sim > best.sim) best = { b, sim };
+      if (!best || sim > best.sim) best = { b, sim, opposite: am.opposite };
     }
     if (best) {
       usedA.add(a.id); usedB.add(best.b.id);
       const days = a.date && best.b.date ? Math.round((a.date - best.b.date) / 86400000) : undefined;
       const status: MatchStatus = best.sim > 0.85 ? "partial" : "suggested";
+      const diffAmt = best.opposite ? a.amount + best.b.amount : a.amount - best.b.amount;
       matches.push({
         status, confidence: Math.round(60 + best.sim * 30),
-        reason: `Amount+date match, party similarity ${(best.sim * 100).toFixed(0)}%`,
+        reason: `${best.opposite ? "Opposite-sign amount" : "Amount"}+date match, party similarity ${(best.sim * 100).toFixed(0)}%`,
         aIds: [a.id], bIds: [best.b.id],
-        diff: { amount: Math.round((a.amount - best.b.amount) * 100) / 100, days, partySim: best.sim },
+        diff: { amount: Math.round(diffAmt * 100) / 100, days, partySim: best.sim },
       });
     }
   }

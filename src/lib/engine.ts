@@ -164,13 +164,19 @@ export function similarity(a: string, b: string): number {
 export function normalizeRows(rows: RawRow[], side: SideConfig): NormalizedRow[] {
   const keyCols = side.columns.filter((c) => c.role === "key");
   const amountCols = side.columns.filter((c) => c.role === "amount");
-  const taxCols = side.columns.filter((c) => c.role === "tax");
+  const debitCols = side.columns.filter((c) => c.role === "debit");
+  const creditCols = side.columns.filter((c) => c.role === "credit");
+  const taxCols = side.columns.filter((c) => c.role === "tax" || c.role === "tds");
   const dateCol = side.columns.find((c) => c.role === "date");
   const partyCol = side.columns.find((c) => c.role === "party");
 
   return rows.map((r) => {
     const keyParts = keyCols.map((c) => fieldNorm(r.data[c.sourceColumn], c.dataType)).filter(Boolean);
-    let amount = amountCols.reduce((s, c) => s + normNumber(r.data[c.sourceColumn]), 0);
+    // Signed amount: explicit amount cols + (credit - debit). Lets Dr↔Cr opposite-sign match work.
+    const amtSum = amountCols.reduce((s, c) => s + normNumber(r.data[c.sourceColumn]), 0);
+    const drSum = debitCols.reduce((s, c) => s + normNumber(r.data[c.sourceColumn]), 0);
+    const crSum = creditCols.reduce((s, c) => s + normNumber(r.data[c.sourceColumn]), 0);
+    let amount = amtSum + crSum - drSum;
     if (side.signFlip) amount = -amount;
     const taxes = taxCols.reduce((s, c) => s + normNumber(r.data[c.sourceColumn]), 0);
     const date = dateCol ? normDate(r.data[dateCol.sourceColumn]) : null;
@@ -191,10 +197,21 @@ export function normalizeRows(rows: RawRow[], side: SideConfig): NormalizedRow[]
 
 // ---------- Match passes ----------
 
-function amountClose(a: number, b: number, t: Tolerances): boolean {
-  const diff = Math.abs(a - b);
+// Returns { ok, opposite } — opposite=true means amounts match in magnitude but opposite sign
+// (Dr↔Cr, DN↔CN, payment↔receipt across two ledgers).
+function amountMatch(a: number, b: number, t: Tolerances): { ok: boolean; opposite: boolean } {
+  const same = Math.abs(a - b);
+  const opp = Math.abs(a + b);
   const base = Math.max(Math.abs(a), Math.abs(b), 1);
-  return diff <= t.amountAbs || (diff / base) * 100 <= t.amountPct;
+  const okSame = same <= t.amountAbs || (same / base) * 100 <= t.amountPct;
+  const okOpp = opp <= t.amountAbs || (opp / base) * 100 <= t.amountPct;
+  if (okSame && same <= opp) return { ok: true, opposite: false };
+  if (okOpp) return { ok: true, opposite: true };
+  if (okSame) return { ok: true, opposite: false };
+  return { ok: false, opposite: false };
+}
+function amountClose(a: number, b: number, t: Tolerances): boolean {
+  return amountMatch(a, b, t).ok;
 }
 function dateClose(a: number | null, b: number | null, t: Tolerances): boolean {
   if (a == null || b == null) return true; // missing dates are not a blocker

@@ -295,7 +295,7 @@ function UploadCard({ side, label, ds, onUpload }: { side: "A" | "B"; label: str
     <Card>
       <CardHeader><CardTitle className="text-base flex items-center"><FileSpreadsheet className="h-4 w-4 mr-2 text-primary" />{label} <Badge className="ml-2" variant="outline">Side {side}</Badge></CardTitle></CardHeader>
       <CardContent>
-        <input ref={ref} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])} />
+        <input ref={ref} type="file" accept=".xlsx,.xls,.csv,.pdf" hidden onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])} />
         {ds ? (
           <div className="space-y-2">
             <div className="text-sm"><strong>{ds.source_name}</strong></div>
@@ -307,7 +307,7 @@ function UploadCard({ side, label, ds, onUpload }: { side: "A" | "B"; label: str
           <button onClick={() => ref.current?.click()} className="w-full border-2 border-dashed rounded-lg py-10 text-center hover:bg-accent">
             <Upload className="h-6 w-6 mx-auto mb-2 text-muted-foreground" />
             <div className="text-sm font-medium">Click to upload</div>
-            <div className="text-xs text-muted-foreground">.xlsx, .xls, .csv</div>
+            <div className="text-xs text-muted-foreground">.xlsx, .xls, .csv, .pdf</div>
           </button>
         )}
       </CardContent>

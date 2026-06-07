@@ -3,8 +3,11 @@
 
 export type FieldRole =
   | "key"        // composite key piece (invoice no, GSTIN, ref no, UTR, cheque)
-  | "amount"    // monetary amount (signed or unsigned)
+  | "amount"    // signed monetary amount (positive = inflow on this side)
+  | "debit"     // ledger debit column (separate Dr column)
+  | "credit"    // ledger credit column (separate Cr column)
   | "tax"
+  | "tds"       // TDS amount (used for TDS reconciliation)
   | "date"
   | "party"     // counterparty / narration (fuzzy text)
   | "ignore";

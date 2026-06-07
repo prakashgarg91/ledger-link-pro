@@ -422,13 +422,25 @@ function pickSumCombo(rows: NormalizedRow[], n: number, target: number, t: Toler
 
 export function suggestRole(header: string): { role: FieldRole; dataType: FieldType } | null {
   const h = header.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!h) return null;
   if (/gstin/.test(h)) return { role: "key", dataType: "gstin" };
-  if (/^pan$|panno/.test(h)) return { role: "key", dataType: "pan" };
-  if (/(invoice|bill|voucher|doc|ref|chq|cheque|utr|trxn|txn).*(no|num|number|id)?/.test(h) || /^invno$|^billno$|^refno$|^utr$/.test(h))
+  if (/^pan$|panno|pannumber/.test(h)) return { role: "key", dataType: "pan" };
+  // Date first — "voucher date" should not be a key
+  if (/^date$|date$|dt$|dated|^period/.test(h)) return { role: "date", dataType: "date" };
+  // Explicit Dr / Cr columns
+  if (/^dr$|^debit$|debitamount|debitamt|withdrawal|paid|outflow|^dr_amt/.test(h)) return { role: "debit", dataType: "number" };
+  if (/^cr$|^credit$|creditamount|creditamt|deposit|received|inflow|^cr_amt/.test(h)) return { role: "credit", dataType: "number" };
+  // TDS / TCS
+  if (/^tds$|tdsamount|tdsamt|taxdeducted/.test(h)) return { role: "tds", dataType: "number" };
+  if (/^tcs$/.test(h)) return { role: "tds", dataType: "number" };
+  if (/(cgst|sgst|igst|utgst|^tax$|taxamount|gstamount)/.test(h)) return { role: "tax", dataType: "number" };
+  // Key-ish identifiers
+  if (/(invoice|bill|voucher|^doc|^ref|chq|cheque|^utr$|trxn|^txn|transaction).*(no|num|number|id)?/.test(h) || /^invno$|^billno$|^refno$|^utr$|^vchno$/.test(h))
     return { role: "key", dataType: "invoice" };
-  if (/(taxable|amount|amt|debit|credit|value|total|net)/.test(h) && !/tax/.test(h.replace("taxable",""))) return { role: "amount", dataType: "number" };
-  if (/(cgst|sgst|igst|tds|tcs|tax)/.test(h)) return { role: "tax", dataType: "number" };
-  if (/date|dt$|dated/.test(h)) return { role: "date", dataType: "date" };
-  if (/(party|vendor|customer|supplier|name|narration|particulars|description)/.test(h)) return { role: "party", dataType: "text" };
+  // Generic amount fallbacks
+  if (/(taxableamount|taxablevalue|invoicevalue|totalvalue|grandtotal|nettotal|netamount|^amount$|^amt$|^total$|^value$)/.test(h))
+    return { role: "amount", dataType: "number" };
+  if (/(party|vendor|customer|supplier|^name$|narration|particulars|description|details)/.test(h))
+    return { role: "party", dataType: "text" };
   return null;
 }

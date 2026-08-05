@@ -111,18 +111,18 @@ export function normDate(v: unknown): number | null {
     return v;
   }
   const s = String(v).trim();
-  // Try ISO / common formats
-  const isoTry = Date.parse(s);
-  if (!Number.isNaN(isoTry)) return isoTry;
-  // dd/mm/yyyy or dd-mm-yyyy
+  // Indian formats first: dd/mm/yyyy, dd-mm-yyyy, dd.mm.yy — Date.parse would read these as mm/dd
   const m = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/);
   if (m) {
-    let [_, d, mo, y] = m;
+    const [, d, mo, y] = m;
     let yr = Number(y);
     if (yr < 100) yr += 2000;
     const dt = new Date(yr, Number(mo) - 1, Number(d));
     return dt.getTime();
   }
+  // dd-MMM-yyyy (01-Apr-2025) and ISO / other parseable formats
+  const isoTry = Date.parse(s);
+  if (!Number.isNaN(isoTry)) return isoTry;
   return null;
 }
 

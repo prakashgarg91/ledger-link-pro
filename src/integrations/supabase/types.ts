@@ -207,6 +207,59 @@ export type Database = {
           },
         ]
       }
+      mapping_templates: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          header_signature: string
+          id: string
+          mapping: Json
+          name: string
+          profile: Database["public"]["Enums"]["recon_profile"]
+          side: string
+          tolerances: Json
+          updated_at: string
+          use_count: number
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          header_signature?: string
+          id?: string
+          mapping?: Json
+          name: string
+          profile?: Database["public"]["Enums"]["recon_profile"]
+          side?: string
+          tolerances?: Json
+          updated_at?: string
+          use_count?: number
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          header_signature?: string
+          id?: string
+          mapping?: Json
+          name?: string
+          profile?: Database["public"]["Enums"]["recon_profile"]
+          side?: string
+          tolerances?: Json
+          updated_at?: string
+          use_count?: number
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mapping_templates_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       matches: {
         Row: {
           a_row_ids: string[]

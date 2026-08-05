@@ -101,6 +101,9 @@ function Dashboard() {
           <p className="text-sm text-muted-foreground">Upload two datasets, map columns, and reconcile in seconds.</p>
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" asChild>
+            <Link to="/gst"><FileSpreadsheet className="h-4 w-4 mr-2" />GSTR-2B vs Purchase</Link>
+          </Button>
           {workspaces.length > 1 && (
             <Select value={activeWs ?? undefined} onValueChange={setActiveWs}>
               <SelectTrigger className="w-56"><Building2 className="h-4 w-4 mr-2" /><SelectValue /></SelectTrigger>

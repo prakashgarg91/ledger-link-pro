@@ -6,6 +6,9 @@ export interface ParsedSheet {
   rows: Record<string, unknown>[];
   sourceName: string;
   sourceType: string;
+  sheetName?: string;
+  /** Every non-empty sheet of a workbook, so the user can pick one. */
+  sheets?: ParsedSheet[];
 }
 
 export async function parseFile(file: File): Promise<ParsedSheet> {
@@ -19,17 +22,18 @@ export async function parseFile(file: File): Promise<ParsedSheet> {
 async function parseSpreadsheet(file: File): Promise<ParsedSheet> {
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: "array", cellDates: true });
-  const sheetName = wb.SheetNames[0];
-  const sheet = wb.Sheets[sheetName];
-  // Read as matrix so we can strip top/bottom noise and pick the real header row
-  const matrix: unknown[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: true, blankrows: false }) as unknown[][];
-  const { columns, rows } = matrixToTable(matrix);
-  return {
-    columns,
-    rows,
-    sourceName: file.name,
-    sourceType: file.type || file.name.split(".").pop() || "unknown",
-  };
+  const sheets: ParsedSheet[] = wb.SheetNames.map((sheetName) => {
+    // Read as matrix so we can strip top/bottom noise and pick the real header row
+    const matrix = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: "", raw: true, blankrows: false }) as unknown[][];
+    return {
+      ...matrixToTable(matrix),
+      sourceName: file.name,
+      sourceType: file.type || file.name.split(".").pop() || "unknown",
+      sheetName,
+    };
+  });
+  const filled = sheets.filter((s) => s.rows.length > 0);
+  return { ...(filled[0] ?? sheets[0]), sheets: filled };
 }
 
 // Pick the best header row from a 2D matrix and return a clean table.

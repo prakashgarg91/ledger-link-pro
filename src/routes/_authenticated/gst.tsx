@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { parseFile, type ParsedSheet } from "@/lib/parse";
+import { pickSheet } from "@/lib/sheets";
 import {
   CATEGORY_LABELS, DEFAULT_TOLERANCES, GST_FIELDS, groupKeyOf, headerSignature, runGstRecon, suggestGstMapping,
   type GstCategory, type GstMapping, type GstResult, type GstTolerances, type ManualPair, type ReconLine,
@@ -48,6 +49,11 @@ interface RunRow {
 }
 
 const NONE = "__none__";
+// Saved templates also carry the sheet name they came from; it is not a column.
+const fieldsOf = (saved: any): GstMapping => {
+  const { _sheet, ...fields } = saved ?? {};
+  return fields as GstMapping;
+};
 const inr = (n: number) =>
   n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtDate = (ms: number | null) => {
@@ -94,27 +100,45 @@ function GstReconPage() {
     const toastId = `up-${side}`;
     try {
       toast.loading(`Parsing ${file.name}…`, { id: toastId });
-      const parsed = await parseFile(file);
+      const file_ = await parseFile(file);
+      const saved = templates.filter((t) => t.side === side).map((t) => ({
+        signature: t.header_signature, sheetName: t.mapping?._sheet as string | undefined,
+      }));
+      const picked = file_.sheets
+        ? pickSheet(file_.sheets, saved, headerSignature, (c) => Object.keys(suggestGstMapping(c)).length)
+        : undefined;
+      const parsed: ParsedSheet = picked ? { ...picked, sheets: file_.sheets } : file_;
       if (parsed.rows.length === 0) throw new Error("No data rows found after removing blank/heading rows.");
-      const sig = headerSignature(parsed.columns);
-      const tpl = templates.find((t) => t.side === side && t.header_signature === sig);
-      let mapping: GstMapping = suggestGstMapping(parsed.columns);
-      if (tpl) {
-        mapping = { ...mapping, ...(tpl.mapping as GstMapping) };
-        if (tpl.tolerances && typeof tpl.tolerances.amountAbs === "number") setTol(tpl.tolerances as GstTolerances);
-        await supabase.from("mapping_templates").update({ use_count: tpl.use_count + 1 }).eq("id", tpl.id);
-        toast.success(`Applied saved template "${tpl.name}"`, { id: toastId });
-      } else {
-        const hit = Object.keys(mapping).length;
-        toast.success(`${parsed.rows.length.toLocaleString("en-IN")} rows · auto-mapped ${hit} field(s)`, { id: toastId });
-      }
-      const setter = side === "A" ? setA : setB;
-      setter({ parsed, mapping });
-      setResult(null);
-      setManual([]);
+      await loadSheet(side, parsed, toastId);
     } catch (e: any) {
       toast.error(e?.message ?? "Could not read this file", { id: toastId });
     }
+  }
+
+  async function loadSheet(side: "A" | "B", parsed: ParsedSheet, toastId: string) {
+    const sig = headerSignature(parsed.columns);
+    const sameHeaders = templates.filter((t) => t.side === side && t.header_signature === sig);
+    const tpl = sameHeaders.find((t) => t.mapping?._sheet === parsed.sheetName) ?? sameHeaders[0];
+    let mapping: GstMapping = suggestGstMapping(parsed.columns);
+    if (tpl) {
+      mapping = { ...mapping, ...fieldsOf(tpl.mapping) };
+      if (tpl.tolerances && typeof tpl.tolerances.amountAbs === "number") setTol(tpl.tolerances as GstTolerances);
+      await supabase.from("mapping_templates").update({ use_count: tpl.use_count + 1 }).eq("id", tpl.id);
+      toast.success(`Applied saved template "${tpl.name}"`, { id: toastId });
+    } else {
+      const hit = Object.keys(mapping).length;
+      toast.success(`${parsed.rows.length.toLocaleString("en-IN")} rows · auto-mapped ${hit} field(s)`, { id: toastId });
+    }
+    const setter = side === "A" ? setA : setB;
+    setter({ parsed, mapping });
+    setResult(null);
+    setManual([]);
+  }
+
+  function changeSheet(side: "A" | "B", sheetName: string) {
+    const sheets = (side === "A" ? A : B).parsed?.sheets;
+    const next = sheets?.find((s) => s.sheetName === sheetName);
+    if (next) void loadSheet(side, { ...next, sheets }, `up-${side}`);
   }
 
   function setMap(side: "A" | "B", field: string, col: string | null) {
@@ -147,7 +171,7 @@ function GstReconPage() {
     if (!tplName) return;
     const { error } = await supabase.from("mapping_templates").insert({
       workspace_id: workspaceId, name: tplName, profile: "gstr2b_purchase", side,
-      mapping: st.mapping as any, header_signature: headerSignature(st.parsed.columns), tolerances: tol as any,
+      mapping: { ...st.mapping, _sheet: st.parsed.sheetName } as any, header_signature: headerSignature(st.parsed.columns), tolerances: tol as any,
     });
     if (error) return toast.error(error.message);
     toast.success("Template saved — it will auto-apply next month");
@@ -158,7 +182,7 @@ function GstReconPage() {
     const tpl = templates.find((t) => t.id === tplId);
     if (!tpl) return;
     const setter = side === "A" ? setA : setB;
-    setter((s) => ({ ...s, mapping: { ...(tpl.mapping as GstMapping) } }));
+    setter((s) => ({ ...s, mapping: fieldsOf(tpl.mapping) }));
     if (tpl.tolerances && typeof tpl.tolerances.amountAbs === "number") setTol(tpl.tolerances as GstTolerances);
     setResult(null);
     toast.success(`Applied "${tpl.name}"`);
@@ -291,9 +315,9 @@ function GstReconPage() {
 
           <div className="grid lg:grid-cols-2 gap-4">
             <MapCard side="A" label="GSTR-2B" state={A} templates={templates.filter((t) => t.side === "A")}
-              onChange={(f, c) => setMap("A", f, c)} onSave={() => saveTemplate("A")} onApply={(id) => applyTemplate("A", id)} />
+              onChange={(f, c) => setMap("A", f, c)} onSave={() => saveTemplate("A")} onSheet={(n) => changeSheet("A", n)} onApply={(id) => applyTemplate("A", id)} />
             <MapCard side="B" label="Purchase Register" state={B} templates={templates.filter((t) => t.side === "B")}
-              onChange={(f, c) => setMap("B", f, c)} onSave={() => saveTemplate("B")} onApply={(id) => applyTemplate("B", id)} />
+              onChange={(f, c) => setMap("B", f, c)} onSave={() => saveTemplate("B")} onSheet={(n) => changeSheet("B", n)} onApply={(id) => applyTemplate("B", id)} />
           </div>
 
           {missingRequired.length > 0 && (
@@ -426,8 +450,9 @@ function UploadSlot({ label, hint, state, onFile }: { label: string; hint: strin
 }
 
 function MapCard({
-  side, label, state, templates, onChange, onSave, onApply,
+  side, label, state, templates, onChange, onSave, onApply, onSheet,
 }: {
+  onSheet: (sheetName: string) => void;
   side: "A" | "B"; label: string; state: SideState; templates: TemplateRow[];
   onChange: (field: string, col: string | null) => void; onSave: () => void; onApply: (id: string) => void;
 }) {
@@ -438,6 +463,16 @@ function MapCard({
         <CardTitle className="text-base">{label} columns</CardTitle>
         <CardDescription>{state.parsed?.sourceName}</CardDescription>
         <div className="flex flex-wrap gap-2 pt-2">
+          {(state.parsed?.sheets?.length ?? 0) > 1 && (
+            <Select value={state.parsed?.sheetName} onValueChange={onSheet}>
+              <SelectTrigger className="h-8 w-56 text-xs" aria-label={`${label} sheet`}><SelectValue placeholder="Sheet" /></SelectTrigger>
+              <SelectContent>
+                {state.parsed!.sheets!.map((s) => (
+                  <SelectItem key={s.sheetName} value={s.sheetName!}>{s.sheetName} ({s.rows.length.toLocaleString("en-IN")} rows)</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           {templates.length > 0 && (
             <Select onValueChange={onApply}>
               <SelectTrigger className="h-8 w-48 text-xs"><SelectValue placeholder="Apply template…" /></SelectTrigger>
